@@ -201,7 +201,9 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
   "use strict";
 
   var URL_WORKBOOK = "https://scmuseum-my.sharepoint.com/personal/clayton_evans_scmuseum_org/_layouts/15/download.aspx?share=cQokNjs-wAj4SIRVJ8GBGgepEgUDNJ-ULS9lu4UtQG6LkegoeQ";
-  var REFRESH_MS = 5 * 60 * 1000;
+  var REFRESH_MS = 30000;
+  var RETRY_MS = 120000;
+  var FETCH_TIMEOUT_MS = 20000;
   var RENDER_MS = 30 * 1000;
   // Maximum schedule font size in the 756 x 374 zone. Text shrinks when needed to fit.
   var MAX_FONT_PX = 35;
@@ -263,6 +265,8 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
   var currentEncoded = null;
   var currentSavedAt = 0;
   var busy = false;
+  var backingOff = false;
+  var retryTimer = null;
   var renderedSignature = null;
   var status = "loading";
 
@@ -575,6 +579,14 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
 
   function failed(error) {
     busy = false;
+    backingOff = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = setTimeout(function () {
+      retryTimer = null;
+      // Allow one retry; a failed retry starts another backoff period.
+      backingOff = false;
+      refresh();
+    }, RETRY_MS);
     logError("Could not refresh workbook.", error);
     var cached = loadCache();
     setStatus(hasData || cached ? "cached" : "error");
@@ -582,14 +594,16 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
   }
 
   function refresh() {
-    if (busy) return;
+    if (busy || backingOff) return;
     busy = true;
     var finished = false;
+    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     var timer = setTimeout(function () {
       if (finished) return;
       finished = true;
+      if (controller) controller.abort();
       failed(new Error("Download timed out."));
-    }, 30000);
+    }, FETCH_TIMEOUT_MS);
 
     function done(error, parsed, encoded) {
       if (finished) return;
@@ -597,6 +611,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       clearTimeout(timer);
       if (error) { failed(error); return; }
       busy = false;
+      backingOff = false;
       days = parsed;
       hasData = true;
       currentSavedAt = new Date().getTime();
@@ -607,7 +622,10 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     }
 
     try {
-      fetch(sourceUrl, { method: "GET", cache: "no-store", credentials: "omit" })
+      var requestUrl = sourceUrl + (sourceUrl.indexOf("?") === -1 ? "?" : "&") + "_=" + new Date().getTime();
+      var options = { method: "GET", cache: "no-store", credentials: "omit" };
+      if (controller) options.signal = controller.signal;
+      fetch(requestUrl, options)
         .then(function (response) {
           if (!response.ok) throw new Error("Server answered HTTP " + response.status);
           return response.arrayBuffer();
