@@ -153,11 +153,22 @@ html, body {
 .detail-inner { display: inline-block; white-space: nowrap; }
 .note {
   display: inline-block;
-  margin-left: 0.65em;
+  margin-left: 0.25em;
+  padding: 0.1em 0.35em;
+  border-radius: 0.2em;
+  background-color: #000000;
+  color: #ffffff;
+  vertical-align: middle;
+  position: relative;
+  top: -0.165em;
   font-size: 0.68em;
   line-height: 1;
 }
-.past, .past .note { color: #696969 !important; }
+.past { color: #696969 !important; }
+.past .note {
+  background-color: #696969 !important;
+  color: #ffffff !important;
+}
 #debug {
   display: none; position: absolute; right: 3px; bottom: 3px;
   width: 5px; height: 5px; border-radius: 50%;
@@ -189,7 +200,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
   var REFRESH_MS = 5 * 60 * 1000;
   var RENDER_MS = 30 * 1000;
   // Maximum schedule font size in the 756 x 374 zone. Text shrinks when needed to fit.
-  var MAX_FONT_PX = 48;
+  var MAX_FONT_PX = 40;
   var theater = document.body.getAttribute("data-theater");
   var stage = document.getElementById("stage");
   var content = document.getElementById("content");
@@ -536,7 +547,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
           inner.appendChild(element("span", "show", show.title.replace(/\s+/g, " ")));
           if (show.note) {
             var note = element("span", "note", show.note.replace(/\s+/g, " "));
-            note.style.color = show.color;
+            note.style.backgroundColor = show.color;
             inner.appendChild(note);
           }
           details.appendChild(inner);
