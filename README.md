@@ -7,4 +7,4 @@ Show-time pages for the South Carolina State Museum signs. Each page reads today
 
 Each page is sized for a 756 x 374 zone. Testing options: `?date=YYYY-MM-DD&time=HH:MM` and `?debug=1`.
 
-Font: Jost Bold, SIL Open Font License 1.1 (license text is included in each page).
+Font: Jost SemiBold, SIL Open Font License 1.1 (license text is included in each page).
