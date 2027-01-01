@@ -8,7 +8,7 @@ The Settings tab in "BrightSign Schedules.xlsx" controls the signs. Each setting
 
 - Planetarium Status and 4D Theater Status: Open or Closed. Closed hides that theater's schedule and shows its closed-message lines, centered in the zone.
 - Closed-message lines are Line 1 through Line 5, beside each status. Blank lines are skipped.
-- Closed-message Text Size is beside each status. Line Height and Color are used when those labels are present; otherwise the message uses a 1.25 line height and that theater's text color.
+- Closed-message Text Size, Line Height, and Text Color are beside each status, with each value directly below its header. Text Size is in pixels. Line Height is the extra space in pixels between message lines. Text Color (or Color) sets the message color.
 - Refresh Rate: seconds between workbook checks, limited to 10–3600. After a failed download, the sign keeps the saved schedule and retries after 2 minutes.
 - Max Text Size: largest size for show times and titles, in pixels.
 - Note Size: note text and badge size, in pixels, when the title is at Max Text Size. It scales down when the title shrinks.
