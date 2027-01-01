@@ -126,6 +126,15 @@ html, body {
   position: absolute; left: 12px; right: 12px; top: 6px; bottom: 6px;
   display: flex; align-items: center; justify-content: center;
 }
+#closed {
+  display: none;
+  position: absolute; left: 12px; right: 12px; top: 6px; bottom: 6px;
+  align-items: center; justify-content: center;
+  text-align: center;
+}
+#closed.on { display: flex; }
+#closed-lines { flex: none; text-align: center; }
+.closed-line { white-space: nowrap; }
 #list { flex: none; }
 .row {
   display: flex; align-items: baseline;
@@ -168,9 +177,9 @@ html, body {
   font-size: 0.62em;
   line-height: 1;
 }
-.past { color: #BEBEBE !important; }
+.past { color: var(--expired, #BEBEBE) !important; }
 .past .note {
-  background-color: #BEBEBE !important;
+  background-color: var(--expired, #BEBEBE) !important;
   color: #ffffff !important;
 }
 #debug {
@@ -181,7 +190,7 @@ html, body {
 </style>
 </head>
 <body data-theater="planetarium">
-<div id="stage"><div id="content"><div id="list"></div></div><div id="debug"></div></div>
+<div id="stage"><div id="content"><div id="list"></div></div><div id="closed"><div id="closed-lines"></div></div><div id="debug"></div></div>
 <script>
 /* xlsx.mini.min.js is inserted here by build.py */
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -202,6 +211,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
 
   var URL_WORKBOOK = "https://scmuseum-my.sharepoint.com/personal/clayton_evans_scmuseum_org/_layouts/15/download.aspx?share=cQokNjs-wAj4SIRVJ8GBGgepEgUDNJ-ULS9lu4UtQG6LkegoeQ";
   var REFRESH_MS = 30000;
+  var refreshTimer = null;
   var RETRY_MS = 120000;
   var FETCH_TIMEOUT_MS = 20000;
   var RENDER_MS = 30 * 1000;
@@ -212,6 +222,9 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
   var content = document.getElementById("content");
   var list = document.getElementById("list");
   var debugEl = document.getElementById("debug");
+  var closedBox = document.getElementById("closed");
+  var closedLines = document.getElementById("closed-lines");
+  var settings = defaultSettings();
   var params = {};
   var query = String(window.location.search || "").replace(/^\?/, "").split("&");
   for (var q = 0; q < query.length; q++) {
@@ -342,12 +355,228 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     return null;
   }
 
+  function defaultSettings() {
+    return {
+      refreshSec: 30,
+      maxFont: 35,
+      noteSize: 22,
+      noteDistance: 22,
+      theaters: {
+        planetarium: { status: "open", lines: [], bg: "#FFFFFF", text: "#000000", expired: "#BEBEBE", closedSize: 35, closedLineHeight: 1.25, closedLineHeightUnit: "ratio", closedColor: "#000000" },
+        "4d": { status: "open", lines: [], bg: "#FFFFFF", text: "#000000", expired: "#BEBEBE", closedSize: 35, closedLineHeight: 1.25, closedLineHeightUnit: "ratio", closedColor: "#000000" }
+      }
+    };
+  }
+
+  function warnSetting(message) {
+    console.warn("[Schedule " + theater + "] " + message);
+  }
+
+  function parseNumber(v) {
+    if (typeof v === "number" && isFinite(v)) return v;
+    var s = trim(v).replace(/,/g, "");
+    var m = /^(-?\d+(?:\.\d+)?)\s*(px|seconds|second|sec|s)?$/i.exec(s);
+    return m ? +m[1] : null;
+  }
+
+  function parseColor(v) {
+    var s = trim(v);
+    if (/^#?[0-9a-f]{3}$/i.test(s) || /^#?[0-9a-f]{6}$/i.test(s)) {
+      return (s.charAt(0) === "#" ? s : "#" + s).toUpperCase();
+    }
+    return null;
+  }
+
+  function sheetCell(sheet, row, col) {
+    if (!sheet || row < 0 || col < 0) return null;
+    var c = sheet[XLSX.utils.encode_cell({ r: row, c: col })];
+    if (!c || c.t === "e" || c.t === "z" || c.v === undefined) return null;
+    return c.v;
+  }
+
+  function findSettingsSheet(wb) {
+    for (var i = 0; i < wb.SheetNames.length; i++) {
+      if (norm(wb.SheetNames[i]) === "settings") return wb.Sheets[wb.SheetNames[i]];
+    }
+    return null;
+  }
+
+  function columnBLabels(sheet) {
+    var labels = [];
+    if (!sheet || !sheet["!ref"]) return labels;
+    var range = XLSX.utils.decode_range(sheet["!ref"]);
+    for (var r = 0; r <= range.e.r; r++) {
+      var v = sheetCell(sheet, r, 1);
+      if (v === null || trim(v) === "") continue;
+      labels.push({ row: r, text: trim(v), key: norm(v) });
+    }
+    return labels;
+  }
+
+  function valueBelow(sheet, row) {
+    return sheetCell(sheet, row + 1, 1);
+  }
+
+  function readSettings(wb) {
+    var out = defaultSettings();
+    var sheet = findSettingsSheet(wb);
+    if (!sheet) {
+      warnSetting("No Settings tab found; using built-in defaults.");
+      return out;
+    }
+    var labels = columnBLabels(sheet);
+    var range = sheet["!ref"] ? XLSX.utils.decode_range(sheet["!ref"]) : null;
+
+    function findLabel(pred) {
+      var hits = [];
+      for (var i = 0; i < labels.length; i++) if (pred(labels[i].key)) hits.push(labels[i]);
+      return hits;
+    }
+
+    function numberSetting(labelKey, fallback, min, max, name) {
+      var hits = findLabel(function (k) { return k === labelKey; });
+      if (!hits.length) { warnSetting(name + " is missing; using " + fallback + "."); return fallback; }
+      var n = parseNumber(valueBelow(sheet, hits[0].row));
+      if (n === null || !isFinite(n)) { warnSetting(name + " is invalid; using " + fallback + "."); return fallback; }
+      if (labelKey !== "refresh rate" && (n < min || n > max)) {
+        warnSetting(name + " is out of range; using " + fallback + ".");
+        return fallback;
+      }
+      if (n < min) { warnSetting(name + " is below " + min + "; using " + min + "."); return min; }
+      if (n > max) { warnSetting(name + " is above " + max + "; using " + max + "."); return max; }
+      return n;
+    }
+
+    out.refreshSec = numberSetting("refresh rate", 30, 10, 3600, "Refresh Rate");
+    out.maxFont = numberSetting("max text size", 35, 8, 160, "Max Text Size");
+    out.noteSize = numberSetting("note size", 22, 1, 160, "Note Size");
+    out.noteDistance = numberSetting("note distance", 22, 0, 200, "Note Distance");
+
+    function theaterOfLabel(key) {
+      if (key.indexOf("planetarium") === 0) return "planetarium";
+      if (key.indexOf("4d") === 0) return "4d";
+      return null;
+    }
+
+    function assignColors(kind, field, fallback) {
+      var hits = [];
+      for (var i = 0; i < labels.length; i++) {
+        if (labels[i].key.indexOf(kind) !== -1) hits.push(labels[i]);
+      }
+      var assigned = { planetarium: false, "4d": false };
+      var planetariumSeen = 0;
+      for (var h = 0; h < hits.length; h++) {
+        var who = theaterOfLabel(hits[h].key);
+        if (who === "planetarium") {
+          planetariumSeen++;
+          if (planetariumSeen > 1) who = "4d";
+        }
+        if (!who || assigned[who]) continue;
+        var color = parseColor(valueBelow(sheet, hits[h].row));
+        if (!color) {
+          warnSetting(hits[h].text + " is invalid; using " + fallback + ".");
+          color = fallback;
+        }
+        out.theaters[who][field] = color;
+        assigned[who] = true;
+      }
+      ["planetarium", "4d"].forEach(function (who) {
+        if (!assigned[who]) warnSetting(who + " " + kind + " is missing; using " + fallback + ".");
+      });
+    }
+
+    assignColors("background color", "bg", "#FFFFFF");
+    assignColors("text color", "text", "#000000");
+    assignColors("expired show color", "expired", "#BEBEBE");
+
+    function readStatus(who, labelKey) {
+      var hits = findLabel(function (k) { return k === labelKey; });
+      var t = out.theaters[who];
+      if (!hits.length) {
+        warnSetting(labelKey + " is missing; treating theater as Open.");
+        return;
+      }
+      var raw = norm(valueBelow(sheet, hits[0].row));
+      if (raw === "closed") t.status = "closed";
+      else if (raw === "open") t.status = "open";
+      else {
+        warnSetting(labelKey + " is invalid; treating theater as Open.");
+        t.status = "open";
+      }
+
+      var labelRow = hits[0].row;
+      var valueRow = labelRow + 1;
+      var lineCols = [];
+      if (range) {
+        for (var c = 0; c <= range.e.c; c++) {
+          var header = norm(sheetCell(sheet, labelRow, c));
+          var m = /^line\s*([1-5])$/.exec(header);
+          if (m) lineCols.push({ n: +m[1], c: c });
+        }
+      }
+      lineCols.sort(function (a, b) { return a.n - b.n; });
+      var lines = [];
+      for (var i = 0; i < lineCols.length; i++) {
+        var text = trim(sheetCell(sheet, valueRow, lineCols[i].c));
+        if (text) lines.push(text);
+      }
+      t.lines = lines;
+
+      function styleValue(names) {
+        if (!range) return { found: false, value: null };
+        for (var c = 0; c <= range.e.c; c++) {
+          var header = norm(sheetCell(sheet, labelRow, c));
+          for (var n = 0; n < names.length; n++) if (header === names[n]) {
+            return { found: true, value: sheetCell(sheet, valueRow, c) };
+          }
+        }
+        return { found: false, value: null };
+      }
+
+      var size = styleValue(["text size", "closed text size", "message text size"]);
+      if (!size.found) warnSetting(who + " closed-message text size is missing; using 35.");
+      else {
+        var sn = parseNumber(size.value);
+        if (sn === null || sn <= 0) warnSetting(who + " closed-message text size is invalid; using 35.");
+        else t.closedSize = sn;
+      }
+
+      var lh = styleValue(["line height", "line spacing", "closed line height"]);
+      if (!lh.found) warnSetting(who + " closed-message line height is missing; using 1.25.");
+      else {
+        var ln = parseNumber(lh.value);
+        if (ln === null || ln <= 0) warnSetting(who + " closed-message line height is invalid; using 1.25.");
+        else if (ln <= 5) { t.closedLineHeight = ln; t.closedLineHeightUnit = "ratio"; }
+        else { t.closedLineHeight = ln; t.closedLineHeightUnit = "px"; }
+      }
+
+      var col = styleValue(["color", "text color", "message color", "closed color"]);
+      if (!col.found) {
+        t.closedColor = t.text;
+        warnSetting(who + " closed-message color is missing; using the theater text color.");
+      } else {
+        var cc = parseColor(col.value);
+        if (!cc) {
+          t.closedColor = t.text;
+          warnSetting(who + " closed-message color is invalid; using the theater text color.");
+        } else t.closedColor = cc;
+      }
+    }
+
+    readStatus("planetarium", "planetarium status");
+    readStatus("4d", "4d theater status");
+    return out;
+  }
+
   function parseWorkbook(bytes) {
     if (!bytes || bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
       throw new Error("The downloaded file is not an Excel workbook.");
     }
     var wb = XLSX.read(bytes, { type: "array", cellDates: false });
-    var names = wb.SheetNames.filter(function (name) { return norm(name) !== "colors"; });
+    var names = wb.SheetNames.filter(function (name) {
+      var n = norm(name);
+      return n !== "colors" && n !== "settings" && n !== "dropdown menus";
+    });
     if (!names.length) throw new Error("No schedule tabs found.");
     var date1904 = !!(wb.Workbook && wb.Workbook.WBProps && wb.Workbook.WBProps.date1904);
     var result = {};
@@ -428,7 +657,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     });
 
     if (!foundDates) throw new Error("No schedule dates found in row 1.");
-    return result;
+    return { days: result, settings: readSettings(wb) };
   }
 
   function loadCache() {
@@ -439,7 +668,9 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       if (hasData && cached.data === currentEncoded) return true;
       if (hasData && cached.savedAt <= currentSavedAt) return true;
       var parsed = parseWorkbook(base64ToBytes(cached.data));
-      days = parsed;
+      days = parsed.days;
+      settings = parsed.settings;
+      applySettings();
       hasData = true;
       currentEncoded = cached.data;
       currentSavedAt = cached.savedAt || 0;
@@ -478,6 +709,64 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     stage.style.top = ((h - 374 * scale) / 2) + "px";
   }
 
+  function applySettings() {
+    var t = settings.theaters[theater] || settings.theaters.planetarium;
+    document.documentElement.style.background = t.bg;
+    document.body.style.background = t.bg;
+    stage.style.background = t.bg;
+    stage.style.color = t.text;
+    list.style.color = t.text;
+    var ratio = settings.maxFont > 0 ? settings.noteSize / settings.maxFont : 0.62;
+    var gap = settings.maxFont > 0 ? settings.noteDistance / settings.maxFont : 0.635;
+    var notes = list.querySelectorAll(".note");
+    for (var i = 0; i < notes.length; i++) notes[i].style.fontSize = ratio + "em";
+    var shows = list.querySelectorAll(".detail-inner.has-note > .show");
+    for (var j = 0; j < shows.length; j++) shows[j].style.marginRight = gap + "em";
+    stage.style.setProperty("--expired", t.expired);
+  }
+
+  function centerNotes() {
+    var notes = list.querySelectorAll(".note");
+    for (var i = 0; i < notes.length; i++) {
+      var note = notes[i];
+      note.style.top = "0px";
+      var title = note.parentNode.querySelector(".show");
+      if (!title) continue;
+      var nb = note.getBoundingClientRect();
+      var tb = title.getBoundingClientRect();
+      var scale = stage.getBoundingClientRect().width / 756 || 1;
+      var delta = ((tb.top + tb.bottom) / 2 - (nb.top + nb.bottom) / 2) / scale;
+      note.style.top = delta + "px";
+    }
+  }
+
+  function fitClosed() {
+    resizeStage();
+    var t = settings.theaters[theater];
+    var lines = closedLines.children;
+    if (!lines.length) return;
+    var size = t.closedSize;
+    var availableW = closedBox.clientWidth;
+    var availableH = closedBox.clientHeight;
+    function apply(px) {
+      closedLines.style.fontSize = px + "px";
+      if (t.closedLineHeightUnit === "px") {
+        var scaled = t.closedLineHeight * (px / (t.closedSize || px));
+        closedLines.style.lineHeight = scaled + "px";
+      } else {
+        closedLines.style.lineHeight = String(t.closedLineHeight);
+      }
+    }
+    apply(size);
+    var scale = stage.getBoundingClientRect().width / 756 || 1;
+    var guard = 0;
+    while (guard < 40 && (closedLines.getBoundingClientRect().width / scale > availableW + 1 || closedLines.getBoundingClientRect().height / scale > availableH + 1) && size > 4) {
+      size = size * 0.95;
+      apply(size);
+      guard++;
+    }
+  }
+
   function fit() {
     try {
       resizeStage();
@@ -512,13 +801,14 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
         return true;
       }
 
-      var low = 1, high = Math.min(160, MAX_FONT_PX, availableH / (rows.length * 1.3));
+      var cap = settings.maxFont;
+      var low = 1, high = Math.min(160, cap, availableH / (rows.length * 1.3));
       if (!apply(low)) {
         apply(0.5);
         return;
       }
-      if (high === MAX_FONT_PX && apply(MAX_FONT_PX)) {
-        low = MAX_FONT_PX;
+      if (high === cap && apply(cap)) {
+        low = cap;
       } else {
         for (var i = 0; i < 12; i++) {
           var mid = (low + high) / 2;
@@ -534,15 +824,39 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
         rowHeight = Math.max(rowHeight, Math.min(low * 1.65, availableH / rows.length));
       }
       for (var j = 0; j < rows.length; j++) rows[j].style.height = rowHeight + "px";
+      centerNotes();
     } catch (e) { logError("Could not size the schedule.", e); }
   }
 
   function render(force) {
     try {
+      applySettings();
       var clock = now();
+      var tset = settings.theaters[theater];
+      var closed = tset && tset.status === "closed";
+      if (closed) {
+        content.style.display = "none";
+        closedBox.className = "on";
+        closedBox.style.color = tset.closedColor;
+        var lineSig = JSON.stringify(["closed", tset.lines, tset.closedSize, tset.closedLineHeight, tset.closedLineHeightUnit, tset.closedColor, tset.bg]);
+        if (force || lineSig !== renderedSignature) {
+          while (closedLines.firstChild) closedLines.removeChild(closedLines.firstChild);
+          for (var li = 0; li < tset.lines.length; li++) {
+            closedLines.appendChild(element("div", "closed-line", tset.lines[li]));
+          }
+          renderedSignature = lineSig;
+          fitClosed();
+        }
+        stage.setAttribute("data-date", clock.date);
+        stage.setAttribute("data-mode", "closed");
+        return;
+      }
+      content.style.display = "flex";
+      closedBox.className = "";
+      stage.setAttribute("data-mode", "schedule");
       var day = hasData ? days[clock.date] : null;
       var shows = day ? day[theater] : [];
-      var signature = JSON.stringify([clock.date, shows]);
+      var signature = JSON.stringify([clock.date, shows, settings]);
       if (force || signature !== renderedSignature) {
         while (list.firstChild) list.removeChild(list.firstChild);
         for (var i = 0; i < shows.length; i++) {
@@ -564,6 +878,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
           list.appendChild(row);
         }
         renderedSignature = signature;
+        applySettings();
         fit();
       }
       for (var k = 0; k < shows.length; k++) {
@@ -612,13 +927,16 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       if (error) { failed(error); return; }
       busy = false;
       backingOff = false;
-      days = parsed;
+      days = parsed.days;
+      var previousRefresh = settings.refreshSec;
+      settings = parsed.settings;
       hasData = true;
       currentSavedAt = new Date().getTime();
       currentEncoded = encoded;
       saveCache(encoded);
       setStatus("ok");
       render(false);
+      if (settings.refreshSec !== previousRefresh) scheduleRefresh();
     }
 
     try {
@@ -634,7 +952,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
           if (finished) return;
           var bytes = new Uint8Array(buffer);
           var encoded = bytesToBase64(bytes);
-          var parsed = hasData && encoded === currentEncoded ? days : parseWorkbook(bytes);
+          var parsed = hasData && encoded === currentEncoded ? { days: days, settings: settings } : parseWorkbook(bytes);
           done(null, parsed, encoded);
         })
         .catch(function (error) { done(error); });
@@ -645,7 +963,10 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     logError("Unexpected page error at line " + line + ": " + message);
     return true;
   };
-  window.addEventListener("resize", function () { fit(); });
+  window.addEventListener("resize", function () {
+    if (stage.getAttribute("data-mode") === "closed") fitClosed();
+    else fit();
+  });
   window.addEventListener("online", refresh);
 
   setStatus("loading");
@@ -653,7 +974,14 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
   if (hasData) setStatus("cached");
   render(true);
   refresh();
-  setInterval(refresh, REFRESH_MS);
+  function scheduleRefresh() {
+    if (refreshTimer) clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(function () {
+      refresh();
+      scheduleRefresh();
+    }, Math.max(1000, (settings.refreshSec || 30) * 1000));
+  }
+  scheduleRefresh();
   setInterval(function () { render(false); }, RENDER_MS);
   if (document.fonts && document.fonts.load) {
     document.fonts.load('600 32px "Jost"').then(function () { fit(); }, function (e) {
