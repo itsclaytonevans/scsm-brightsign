@@ -134,7 +134,7 @@ html, body {
 }
 #closed.on { display: flex; }
 #closed-lines { flex: none; text-align: center; }
-.closed-line { white-space: nowrap; }
+.closed-line { white-space: nowrap; line-height: 1.2; margin: 0; }
 #list { flex: none; }
 .row {
   display: flex; align-items: baseline;
@@ -362,8 +362,8 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       noteSize: 22,
       noteDistance: 22,
       theaters: {
-        planetarium: { status: "open", lines: [], bg: "#FFFFFF", text: "#000000", expired: "#BEBEBE", closedSize: 35, closedLineHeight: 1.25, closedLineHeightUnit: "ratio", closedColor: "#000000" },
-        "4d": { status: "open", lines: [], bg: "#FFFFFF", text: "#000000", expired: "#BEBEBE", closedSize: 35, closedLineHeight: 1.25, closedLineHeightUnit: "ratio", closedColor: "#000000" }
+        planetarium: { status: "open", lines: [], bg: "#FFFFFF", text: "#000000", expired: "#BEBEBE", closedSize: 35, closedLineHeight: 10, closedColor: "#000000" },
+        "4d": { status: "open", lines: [], bg: "#FFFFFF", text: "#000000", expired: "#BEBEBE", closedSize: 35, closedLineHeight: 10, closedColor: "#000000" }
       }
     };
   }
@@ -542,12 +542,12 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       }
 
       var lh = styleValue(["line height", "line spacing", "closed line height"]);
-      if (!lh.found) warnSetting(who + " closed-message line height is missing; using 1.25.");
+      if (!lh.found) warnSetting(who + " closed-message line height is missing; using a 10 px gap.");
       else {
         var ln = parseNumber(lh.value);
-        if (ln === null || ln <= 0) warnSetting(who + " closed-message line height is invalid; using 1.25.");
-        else if (ln <= 5) { t.closedLineHeight = ln; t.closedLineHeightUnit = "ratio"; }
-        else { t.closedLineHeight = ln; t.closedLineHeightUnit = "px"; }
+        // Line Height is the extra gap in pixels between message lines.
+        if (ln === null || ln < 0) warnSetting(who + " closed-message line height is invalid; using a 10 px gap.");
+        else t.closedLineHeight = ln;
       }
 
       var col = styleValue(["color", "text color", "message color", "closed color"]);
@@ -750,11 +750,11 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     var availableH = closedBox.clientHeight;
     function apply(px) {
       closedLines.style.fontSize = px + "px";
-      if (t.closedLineHeightUnit === "px") {
-        var scaled = t.closedLineHeight * (px / (t.closedSize || px));
-        closedLines.style.lineHeight = scaled + "px";
-      } else {
-        closedLines.style.lineHeight = String(t.closedLineHeight);
+      closedLines.style.lineHeight = "1.2";
+      var gap = t.closedLineHeight * (px / (t.closedSize || px));
+      for (var i = 0; i < lines.length; i++) {
+        lines[i].style.marginTop = (i === 0 ? 0 : gap) + "px";
+        lines[i].style.color = t.closedColor;
       }
     }
     apply(size);
@@ -838,7 +838,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
         content.style.display = "none";
         closedBox.className = "on";
         closedBox.style.color = tset.closedColor;
-        var lineSig = JSON.stringify(["closed", tset.lines, tset.closedSize, tset.closedLineHeight, tset.closedLineHeightUnit, tset.closedColor, tset.bg]);
+        var lineSig = JSON.stringify(["closed", tset.lines, tset.closedSize, tset.closedLineHeight, tset.closedColor, tset.bg]);
         if (force || lineSig !== renderedSignature) {
           while (closedLines.firstChild) closedLines.removeChild(closedLines.firstChild);
           for (var li = 0; li < tset.lines.length; li++) {
